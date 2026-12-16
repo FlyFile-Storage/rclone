@@ -76,6 +76,31 @@ type Object struct {
 	id      string
 }
 
+// uploadInitWithSlots starts an upload, waiting while the account is at its plan's
+// limit of parallel uploads. The server answers 429 when every slot is busy; with
+// --transfers above the plan limit the extra files queue here until a slot frees,
+// instead of failing and being retried from scratch by rclone.
+func (f *Fs) uploadInitWithSlots(ctx context.Context, name, folderID string, size int64) (*api.UploadInitResponse, error) {
+	wait := 5 * time.Second
+	deadline := time.Now().Add(2 * time.Hour)
+	for {
+		resp, err := f.client.UploadInit(ctx, name, folderID, size)
+		var apiErr *api.Error
+		if err == nil || !errors.As(err, &apiErr) || apiErr.Status != http.StatusTooManyRequests || time.Now().After(deadline) {
+			return resp, err
+		}
+		fs.Debugf(f, "upload slots full (%s); waiting %v", apiErr.Message, wait)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(wait):
+		}
+		if wait < 30*time.Second {
+			wait += 5 * time.Second
+		}
+	}
+}
+
 // NewFs creates a new FlyFile Fs
 func NewFs(ctx context.Context, name, root string, m configmap.Mapper) (fs.Fs, error) {
 	opt := new(Options)
@@ -366,7 +391,7 @@ func (f *Fs) Put(ctx context.Context, in io.Reader, src fs.ObjectInfo, options .
 		return nil, fmt.Errorf("flyfile: assign uploader: %w", err)
 	}
 
-	initResp, err := f.client.UploadInit(ctx, name, folderID, src.Size())
+	initResp, err := f.uploadInitWithSlots(ctx, name, folderID, src.Size())
 	if err != nil {
 		return nil, fmt.Errorf("flyfile: upload init: %w", err)
 	}
