@@ -2,6 +2,7 @@
 package flyfile
 
 import (
+	"errors"
 	"context"
 	"fmt"
 	"io"
@@ -106,6 +107,21 @@ func NewFs(ctx context.Context, name, root string, m configmap.Mapper) (fs.Fs, e
 		DirMove:                 f.DirMove,
 		Purge:                   f.Purge,
 	}).Fill(ctx, f)
+
+	// A root that names a file (copyto/moveto/cat on a single file) must come back as
+	// its parent directory plus fs.ErrorIsFile, or rclone treats it as a missing
+	// directory and fails with "directory not found".
+	if f.root != "" {
+		if _, err := f.folderID(ctx, f.root, false); errors.Is(err, fs.ErrorDirNotFound) {
+			dirRoot := f.root
+			parent, leaf := path.Split(f.root)
+			f.root = strings.Trim(parent, "/")
+			if _, objErr := f.NewObject(ctx, leaf); objErr == nil {
+				return f, fs.ErrorIsFile
+			}
+			f.root = dirRoot
+		}
+	}
 
 	return f, nil
 }
@@ -424,7 +440,9 @@ func (f *Fs) Move(ctx context.Context, src fs.Object, remote string) (fs.Object,
 	dstDir, dstName := path.Split(dstFull)
 	dstDir = strings.TrimRight(dstDir, "/")
 
-	srcFull := f.fullPath(src.Remote())
+	// The source path is relative to the SOURCE Fs root: moveto/copyto open source and
+	// destination as separate Fs objects with different roots.
+	srcFull := srcObj.fs.fullPath(srcObj.remote)
 	srcDir, srcName := path.Split(srcFull)
 	srcDir = strings.TrimRight(srcDir, "/")
 

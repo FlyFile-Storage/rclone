@@ -1,0 +1,20 @@
+backend: flyfile
+name: FlyFile
+tier: Tier 4
+maintainers: External
+features_score: 3
+integration_tests: Failing
+data_integrity: Other
+performance: High
+adoption: Some use
+docs: Partial
+security: High
+virtual: false
+remote: 'TestFlyFile:'
+features:
+- CanHaveEmptyDirectories
+- DirMove
+- Move
+- Purge
+hashes: []
+precision: 3153600000000000000
